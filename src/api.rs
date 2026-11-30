@@ -304,17 +304,31 @@ fn str_of(v: &Value) -> String {
 const ERROR_EXCERPT: usize = 256;
 
 fn error_excerpt(body: &str) -> String {
-    let body = body.trim();
-    let cut = body
-        .char_indices()
+    let body = plugin_toolkit::logging::scrub(body.trim());
+    body.char_indices()
         .nth(ERROR_EXCERPT)
-        .map_or(body, |(i, _)| &body[..i]);
-    plugin_toolkit::logging::scrub(cut).into_owned()
+        .map_or(&*body, |(i, _)| &body[..i])
+        .to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_excerpt_scrubs_a_secret_straddling_the_cut() {
+        let secret = "A1b2C3d4".repeat(5);
+        let body = format!(
+            "{} {{\"api_key\": \"{secret}\"}}",
+            "é".repeat(ERROR_EXCERPT - 20)
+        );
+        let out = error_excerpt(&body);
+        assert!(out.chars().count() <= ERROR_EXCERPT, "{out}");
+        for w in secret.as_bytes().windows(4) {
+            let w = std::str::from_utf8(w).unwrap();
+            assert!(!out.contains(w), "fragment {w} leaked: {out}");
+        }
+    }
     use std::sync::{Arc, Mutex};
 
     type Call = (String, String);
