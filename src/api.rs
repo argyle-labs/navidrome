@@ -28,11 +28,11 @@ pub struct Navidrome {
 #[orca_struct]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServerInfo {
-    /// Subsonic protocol version the server reports.
+    #[orca(description = "Subsonic protocol version the server reports.")]
     pub version: String,
-    /// Server implementation, e.g. "navidrome".
+    #[orca(description = "Server implementation, e.g. \"navidrome\".")]
     pub server_type: String,
-    /// Navidrome's own version string.
+    #[orca(description = "Navidrome's own version string.")]
     pub server_version: String,
     pub open_subsonic: bool,
 }
@@ -48,7 +48,7 @@ pub struct MusicFolder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanStatus {
     pub scanning: bool,
-    /// Files processed so far in the current (or last) scan.
+    #[orca(description = "Files processed so far in the current (or last) scan.")]
     pub count: i64,
 }
 
@@ -83,8 +83,8 @@ pub struct SongEntry {
     pub title: String,
 }
 
-/// `search3.view` results, grouped the way Subsonic returns them.
 #[orca_struct]
+#[orca(description = "`search3.view` results, grouped the way Subsonic returns them.")]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SearchResult {
     pub artists: Vec<ArtistEntry>,
@@ -351,7 +351,14 @@ mod tests {
                 let path = url.trim_start_matches("http://nav.test").to_string();
                 log.lock().unwrap().push((method.clone(), path.clone()));
                 let (status, body) = route(&method, &path).unwrap_or((404, "Not Found".into()));
-                Ok(json!({"status": status, "headers": [], "body": body.into_bytes()}).to_string())
+                Ok(
+                    plugin_toolkit::serde_json::to_string(&plugin_toolkit::abi::HttpResponse {
+                        status,
+                        headers: vec![],
+                        body: body.into_bytes(),
+                    })
+                    .unwrap(),
+                )
             }),
             body,
         );

@@ -46,37 +46,47 @@ pub async fn connect(name: &str) -> Result<Navidrome> {
 
 #[orca_struct(args)]
 pub struct EndpointArgs {
-    /// Registered navidrome endpoint name.
+    #[orca(description = "Registered navidrome endpoint name.")]
     #[arg(long)]
     pub name: String,
 }
 
-/// Server identity and Subsonic protocol version (`ping.view`).
-#[orca_tool(domain = "navidrome", verb = "server_info", role = "read")]
+#[orca_tool(
+    id = "01a267ff-20cd-70cd-8d74-f488185996d6",
+    domain = "navidrome",
+    verb = "server_info",
+    role = "read",
+    description = "Server identity and Subsonic protocol version (`ping.view`)."
+)]
 async fn navidrome_server_info(args: EndpointArgs, _ctx: &ToolCtx) -> Result<ServerInfo> {
     connect(&args.name).await?.server_info().await
 }
 
-/// Configured music folders (`getMusicFolders.view`).
-#[orca_tool(domain = "navidrome", verb = "libraries", role = "read")]
+#[orca_tool(
+    id = "01a267ff-20cd-72aa-95ec-f18ec725ef51",
+    domain = "navidrome",
+    verb = "libraries",
+    role = "read",
+    description = "Configured music folders (`getMusicFolders.view`)."
+)]
 async fn navidrome_libraries(args: EndpointArgs, _ctx: &ToolCtx) -> Result<Vec<MusicFolder>> {
     connect(&args.name).await?.music_folders().await
 }
 
 #[orca_struct(args)]
 pub struct ScanArgs {
-    /// Registered navidrome endpoint name.
+    #[orca(description = "Registered navidrome endpoint name.")]
     #[arg(long)]
     pub name: String,
-    /// Reprocess every file instead of only changed ones.
+    #[orca(description = "Reprocess every file instead of only changed ones.")]
     #[arg(long)]
     #[serde(default)]
     pub full: bool,
 }
 
-/// Trigger a library rescan (`startScan.view`). Navidrome queues the scan and
-/// returns at once; poll `navidrome.library.scan_status` for progress.
 #[orca_tool(
+    id = "01a267ff-20cd-77d6-90fb-6edd6136a258",
+    description = "Trigger a library rescan (`startScan.view`). Navidrome queues the scan and returns at once; poll `navidrome.library.scan_status` for progress.",
     domain = "navidrome",
     verb = "library.scan",
     role = "admin",
@@ -86,14 +96,24 @@ async fn navidrome_library_scan(args: ScanArgs, _ctx: &ToolCtx) -> Result<ScanSt
     connect(&args.name).await?.start_scan(args.full).await
 }
 
-/// Progress of an in-progress (or most recent) scan (`getScanStatus.view`).
-#[orca_tool(domain = "navidrome", verb = "library.scan_status", role = "read")]
+#[orca_tool(
+    id = "01a267ff-20cd-7581-9912-c019f6df585c",
+    domain = "navidrome",
+    verb = "library.scan_status",
+    role = "read",
+    description = "Progress of an in-progress (or most recent) scan (`getScanStatus.view`)."
+)]
 async fn navidrome_library_scan_status(args: EndpointArgs, _ctx: &ToolCtx) -> Result<ScanStatus> {
     connect(&args.name).await?.scan_status().await
 }
 
-/// Who/what is currently streaming (`getNowPlaying.view`).
-#[orca_tool(domain = "navidrome", verb = "now_playing", role = "read")]
+#[orca_tool(
+    id = "01a267ff-20cd-781f-95ee-0f2c862206ae",
+    domain = "navidrome",
+    verb = "now_playing",
+    role = "read",
+    description = "Who/what is currently streaming (`getNowPlaying.view`)."
+)]
 async fn navidrome_now_playing(args: EndpointArgs, _ctx: &ToolCtx) -> Result<Vec<NowPlayingEntry>> {
     connect(&args.name).await?.now_playing().await
 }
@@ -226,7 +246,11 @@ mod tests {
             Box::new(move |cap: &str, _: &str| {
                 log.lock().unwrap().push(cap.to_string());
                 match cap {
-                    "secret.op" => Ok(json!({"value": null}).to_string()),
+                    "secret.op" => Ok(serde_json::to_string(&plugin_toolkit::abi::SecretReply {
+                        value: None,
+                        found: false,
+                    })
+                    .unwrap()),
                     _ => Err(format!("unexpected {cap}")),
                 }
             }),
@@ -274,7 +298,14 @@ mod tests {
                 } else {
                     (404, "Not Found".to_string())
                 };
-                Ok(json!({"status": status, "headers": [], "body": resp.into_bytes()}).to_string())
+                Ok(
+                    plugin_toolkit::serde_json::to_string(&plugin_toolkit::abi::HttpResponse {
+                        status,
+                        headers: vec![],
+                        body: resp.into_bytes(),
+                    })
+                    .unwrap(),
+                )
             }),
             f,
         );
