@@ -224,7 +224,12 @@ mod tests {
 
     #[test]
     fn tools_declare_roles_and_gating() {
-        let role = |n| plugin_toolkit::dispatch::required_role(n);
+        let role = |n: &str| {
+            plugin_toolkit::tool_registry::registered_tools()
+                .iter()
+                .find(|t| t.name() == n)
+                .map(|t| t.required_role())
+        };
         for n in [
             "navidrome.server_info",
             "navidrome.libraries",
@@ -234,7 +239,12 @@ mod tests {
             assert_eq!(role(n), Some("read"), "{n}");
         }
         assert_eq!(role("navidrome.library.scan"), Some("admin"));
-        assert!(plugin_toolkit::dispatch::execute_gated_names().contains(&"navidrome.library.scan"));
+        assert!(plugin_toolkit::tool_registry::registered_tools()
+            .iter()
+            .filter(|t| t.execute_gated())
+            .map(|t| t.name())
+            .collect::<Vec<_>>()
+            .contains(&"navidrome.library.scan"));
     }
 
     #[test]
