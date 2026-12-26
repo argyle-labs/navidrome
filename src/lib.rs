@@ -20,10 +20,7 @@
 //! backend for `Music`, so navidrome shows up through orca's generic
 //! cross-provider `media.*` tools alongside the bespoke tools above.
 
-use plugin_toolkit::service::{
-    BoxFuture, Routes, Runtime, ServiceBackend, ServiceCapability, ServiceError, ServiceStatus,
-    WorkloadSpec,
-};
+use plugin_toolkit::service::{Runtime, ServiceBackend, ServiceCapability};
 
 pub mod api;
 pub mod criteria;
@@ -50,7 +47,7 @@ impl ServiceBackend for NavidromeBackend {
     }
 
     /// Runtimes navidrome can be placed on. `service.deploy` hands the
-    /// `workload_spec` below to a matching deploy target — this backend never
+    /// `workload_spec` to a matching deploy target — this backend never
     /// drives pct/docker itself (that mechanic lives in the deploy-target domain).
     fn runtimes(&self) -> Vec<Runtime> {
         vec![Runtime::Docker, Runtime::Podman, Runtime::Lxc, Runtime::Vm]
@@ -76,37 +73,6 @@ impl ServiceBackend for NavidromeBackend {
     /// here; those are inherited from ServiceBackend's defaults.
     fn data_paths(&self) -> Vec<String> {
         vec!["/config".to_string()]
-    }
-
-    fn workload_spec<'a>(
-        &'a self,
-        _runtime: Runtime,
-        _instance: &'a str,
-        _routes: &'a Routes,
-    ) -> BoxFuture<'a, Result<WorkloadSpec, ServiceError>> {
-        // TODO: describe the navidrome workload (image/template, ports, mounts,
-        // env) for the chosen runtime. The deploy target turns this into a
-        // compose service / LXC config / VM. See deploy-target::WorkloadSpec.
-        Box::pin(async move { Err(ServiceError::unimplemented("navidrome.workload_spec")) })
-    }
-
-    fn configure<'a>(
-        &'a self,
-        _instance: &'a str,
-        _routes: &'a Routes,
-        _config: &'a str,
-    ) -> BoxFuture<'a, Result<(), ServiceError>> {
-        // TODO: apply navidrome-specific config idempotently.
-        Box::pin(async move { Err(ServiceError::unimplemented("navidrome.configure")) })
-    }
-
-    fn status<'a>(
-        &'a self,
-        _instance: &'a str,
-        _routes: &'a Routes,
-    ) -> BoxFuture<'a, Result<ServiceStatus, ServiceError>> {
-        // TODO: real health/diagnostics.
-        Box::pin(async move { Err(ServiceError::unimplemented("navidrome.status")) })
     }
 }
 
