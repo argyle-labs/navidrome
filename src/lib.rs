@@ -19,7 +19,6 @@
 //! Also registers `NavidromeMedia` (`src/tools.rs`) as a `media` `served_by`
 //! backend for `Music`, so navidrome shows up through orca's generic
 //! cross-provider `media.*` tools alongside the bespoke tools above.
-#![allow(clippy::disallowed_types)]
 
 use plugin_toolkit::service::{
     BoxFuture, Routes, Runtime, ServiceBackend, ServiceCapability, ServiceError, ServiceStatus,
@@ -27,7 +26,9 @@ use plugin_toolkit::service::{
 };
 
 pub mod api;
+pub mod criteria;
 mod md5;
+pub mod smart_playlist;
 pub mod tools;
 
 /// navidrome backend. Holds only the provider name; the instance id and its

@@ -9,10 +9,16 @@
 //!   - `navidrome.library.scan`        trigger a rescan (incremental/full)
 //!   - `navidrome.library.scan_status` poll an in-progress scan
 //!   - `navidrome.now_playing`         who/what is currently streaming
+//!
+//! Smart playlists, over Navidrome's native API (`src/smart_playlist.rs`):
+//!   - `navidrome.smart_playlist.list`   the endpoint's smart playlists
+//!   - `navidrome.smart_playlist.apply`  upsert by name from specs or a preset
+//!   - `navidrome.smart_playlist.delete` remove one by name
 
 use plugin_toolkit::prelude::*;
 
-use crate::api::{MusicFolder, Navidrome, NowPlayingEntry, ScanStatus, ServerInfo};
+use crate::api::{MusicFolder, Navidrome, NowPlayingEntry, Playlist, ScanStatus, ServerInfo};
+use crate::smart_playlist::{self, ApplyReport, DeleteReport, Preset, SmartPlaylistSpec};
 
 use plugin_toolkit::media::{MediaBackend, MediaCapability, MediaError, MediaItem, MediaType};
 
@@ -116,6 +122,81 @@ async fn navidrome_library_scan_status(args: EndpointArgs, _ctx: &ToolCtx) -> Re
 )]
 async fn navidrome_now_playing(args: EndpointArgs, _ctx: &ToolCtx) -> Result<Vec<NowPlayingEntry>> {
     connect(&args.name).await?.now_playing().await
+}
+
+#[orca_tool(
+    id = "fb5ebbba-2b0a-7ba2-8ad1-648e8d5869df",
+    domain = "navidrome",
+    verb = "smart_playlist.list",
+    role = "read",
+    description = "Smart playlists visible to the endpoint's user (`GET /api/playlist`)."
+)]
+async fn navidrome_smart_playlist_list(
+    args: EndpointArgs,
+    _ctx: &ToolCtx,
+) -> Result<Vec<Playlist>> {
+    smart_playlist::list(&connect(&args.name).await?).await
+}
+
+#[orca_struct(args)]
+pub struct SmartPlaylistApplyArgs {
+    #[orca(description = "Registered navidrome endpoint name.")]
+    #[arg(long)]
+    pub name: String,
+    #[orca(description = "A built-in playlist set to apply.")]
+    #[arg(long, value_enum)]
+    #[serde(default)]
+    pub preset: Option<Preset>,
+    #[orca(
+        description = "A playlist spec as JSON: `{\"name\":..,\"comment\":..,\"public\":..,\"rules\":{\"all\"|\"any\":[..],\"sort\":..,\"order\":..,\"limit\":..}}`. Repeatable."
+    )]
+    #[arg(long = "playlist", value_parser = smart_playlist::parse_spec, action = clap::ArgAction::Append)]
+    #[serde(default)]
+    pub playlists: Vec<SmartPlaylistSpec>,
+}
+
+#[orca_tool(
+    id = "728607a2-c96a-7e4e-80f2-41b0b41f6579",
+    description = "Create or update smart playlists by name so each matches its spec (`POST`/`PUT /api/playlist`); playlists already matching are left alone. `dryRun` returns the per-playlist plan without writing.",
+    domain = "navidrome",
+    verb = "smart_playlist.apply",
+    role = "admin",
+    execute_gated = false,
+    dry_run_aware = true
+)]
+async fn navidrome_smart_playlist_apply(
+    args: SmartPlaylistApplyArgs,
+    ctx: &ToolCtx,
+) -> Result<ApplyReport> {
+    let mut specs = args.preset.map(Preset::specs).unwrap_or_default();
+    specs.extend(args.playlists);
+    smart_playlist::apply(&connect(&args.name).await?, &specs, ctx.dry_run()).await
+}
+
+#[orca_struct(args)]
+pub struct SmartPlaylistDeleteArgs {
+    #[orca(description = "Registered navidrome endpoint name.")]
+    #[arg(long)]
+    pub name: String,
+    #[orca(description = "Name of the smart playlist to delete.")]
+    #[arg(long)]
+    pub playlist: String,
+}
+
+#[orca_tool(
+    id = "9a44bde5-cca9-71b1-87d4-919a83b86724",
+    description = "Delete one of the endpoint user's smart playlists by name (`DELETE /api/playlist/{id}`). A playlist that is already gone is a no-op. `dryRun` returns what would be deleted.",
+    domain = "navidrome",
+    verb = "smart_playlist.delete",
+    role = "admin",
+    execute_gated = true,
+    dry_run_aware = true
+)]
+async fn navidrome_smart_playlist_delete(
+    args: SmartPlaylistDeleteArgs,
+    ctx: &ToolCtx,
+) -> Result<DeleteReport> {
+    smart_playlist::delete(&connect(&args.name).await?, &args.playlist, ctx.dry_run()).await
 }
 
 /// `media` domain registration: navidrome serves (`ServedBy`) the `Music`
@@ -235,16 +316,20 @@ mod tests {
             "navidrome.libraries",
             "navidrome.library.scan_status",
             "navidrome.now_playing",
+            "navidrome.smart_playlist.list",
         ] {
             assert_eq!(role(n), Some("read"), "{n}");
         }
         assert_eq!(role("navidrome.library.scan"), Some("admin"));
-        assert!(plugin_toolkit::tool_registry::registered_tools()
+        let gated: Vec<_> = plugin_toolkit::tool_registry::registered_tools()
             .iter()
             .filter(|t| t.execute_gated())
             .map(|t| t.name())
-            .collect::<Vec<_>>()
-            .contains(&"navidrome.library.scan"));
+            .collect();
+        assert!(gated.contains(&"navidrome.library.scan"));
+        assert_eq!(role("navidrome.smart_playlist.apply"), Some("admin"));
+        assert_eq!(role("navidrome.smart_playlist.delete"), Some("admin"));
+        assert!(gated.contains(&"navidrome.smart_playlist.delete"));
     }
 
     #[test]

@@ -1,16 +1,22 @@
 //! Navidrome's Subsonic REST API (`/rest/*.view`), authenticated with
 //! Subsonic's legacy token scheme (`u`/`t`/`s`: `t = md5(password + salt)`,
 //! a fresh random `s` per request) and `f=json` for a JSON (not XML) body.
-//! The plaintext password never goes on the wire. Requests ride orca's
-//! `http.request` capability (`delegated-http`).
+//! The plaintext password never goes on the wire for Subsonic calls.
+//!
+//! Smart playlists live only on Navidrome's native API (`/api/*`), reached
+//! with a JWT from `POST /auth/login` (the one request that carries the
+//! password) sent as `x-nd-authorization: Bearer <token>`.
+//!
+//! Requests ride orca's `http.request` capability (`delegated-http`).
 
-#![allow(clippy::disallowed_types)]
-
+use crate::criteria::Criteria;
 use crate::md5;
 use plugin_toolkit::api_client::ApiClientBuilder;
 use plugin_toolkit::prelude::*;
 use plugin_toolkit::progenitor_client::QueryParam;
-use plugin_toolkit::reqwest::Client as HttpClient;
+use plugin_toolkit::reqwest::header::HeaderValue;
+use plugin_toolkit::reqwest::{Client as HttpClient, RequestBuilder};
+use plugin_toolkit::serde::de::DeserializeOwned;
 use plugin_toolkit::serde_json::{self, Value};
 
 /// Subsonic protocol version this client speaks. Navidrome accepts older
@@ -90,6 +96,72 @@ pub struct SearchResult {
     pub artists: Vec<ArtistEntry>,
     pub albums: Vec<AlbumEntry>,
     pub songs: Vec<SongEntry>,
+}
+
+#[orca_struct]
+#[orca(
+    description = "A playlist as Navidrome's native API (`/api/playlist`) returns it; `rules` is set only on smart playlists."
+)]
+#[derive(Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Playlist {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub comment: String,
+    #[serde(default)]
+    pub public: bool,
+    #[serde(default)]
+    pub owner_id: String,
+    #[serde(default)]
+    pub owner_name: String,
+    #[serde(default)]
+    pub song_count: i64,
+    #[orca(description = "Set when the playlist was imported from a file in the library.")]
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub rules: Option<Criteria>,
+}
+
+/// The fields Navidrome lets a client set on a playlist. A field left out of
+/// a `PUT` is untouched.
+#[derive(Debug, Clone, Serialize)]
+#[serde(crate = "plugin_toolkit::serde")]
+pub struct PlaylistWrite<'a> {
+    pub name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<&'a str>,
+    pub public: bool,
+    pub rules: &'a Criteria,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "plugin_toolkit::serde")]
+struct Credentials<'a> {
+    username: &'a str,
+    password: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "plugin_toolkit::serde")]
+struct LoginResponse {
+    token: String,
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "plugin_toolkit::serde")]
+struct Created {
+    id: String,
+}
+
+/// A JWT session on Navidrome's native API (`/api/*`), which the Subsonic
+/// token scheme does not reach.
+pub struct NativeSession<'a> {
+    nav: &'a Navidrome,
+    authorization: HeaderValue,
+    pub user_id: String,
 }
 
 impl Navidrome {
@@ -252,6 +324,111 @@ impl Navidrome {
                 .collect::<Result<_>>()?,
         })
     }
+
+    /// `POST /auth/login`: trades the endpoint's username/password for a JWT.
+    pub async fn login(&self) -> Result<NativeSession<'_>> {
+        let credentials = Credentials {
+            username: &self.username,
+            password: &self.password,
+        };
+        let req = self
+            .http
+            .post(format!("{}/auth/login", self.base_url))
+            .json(&credentials);
+        let login: LoginResponse = decode(
+            "POST /auth/login",
+            &self.exchange_ok("POST /auth/login", req).await?,
+        )?;
+        let mut authorization = format!("Bearer {}", login.token)
+            .parse::<HeaderValue>()
+            .map_err(|_| anyhow!("POST /auth/login: token is not a valid header value"))?;
+        authorization.set_sensitive(true);
+        Ok(NativeSession {
+            nav: self,
+            authorization,
+            user_id: login.id,
+        })
+    }
+
+    async fn exchange(&self, label: &str, req: RequestBuilder) -> Result<(u16, String)> {
+        let resp = req.send().await.map_err(|e| anyhow!("{label}: {e}"))?;
+        let status = resp.status().as_u16();
+        let body = resp.text().await.map_err(|e| anyhow!("{label}: {e}"))?;
+        Ok((status, body))
+    }
+
+    async fn exchange_ok(&self, label: &str, req: RequestBuilder) -> Result<String> {
+        let (status, body) = self.exchange(label, req).await?;
+        if !(200..300).contains(&status) {
+            bail!("{label}: HTTP {status} {}", error_excerpt(&body));
+        }
+        Ok(body)
+    }
+}
+
+impl NativeSession<'_> {
+    fn request(&self, req: RequestBuilder) -> RequestBuilder {
+        req.header("x-nd-authorization", self.authorization.clone())
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/api{path}", self.nav.base_url)
+    }
+
+    pub async fn playlists(&self) -> Result<Vec<Playlist>> {
+        let label = "GET /api/playlist";
+        let req = self.request(self.nav.http.get(self.url("/playlist")));
+        decode(label, &self.nav.exchange_ok(label, req).await?)
+    }
+
+    /// Returns the new playlist's id.
+    pub async fn create_playlist(&self, playlist: &PlaylistWrite<'_>) -> Result<String> {
+        let label = "POST /api/playlist";
+        let req = self.request(self.nav.http.post(self.url("/playlist")).json(playlist));
+        let created: Created = decode(label, &self.nav.exchange_ok(label, req).await?)?;
+        Ok(created.id)
+    }
+
+    pub async fn update_playlist(&self, id: &str, playlist: &PlaylistWrite<'_>) -> Result<()> {
+        check_id(id)?;
+        let label = format!("PUT /api/playlist/{id}");
+        let req = self.request(
+            self.nav
+                .http
+                .put(self.url(&format!("/playlist/{id}")))
+                .json(playlist),
+        );
+        self.nav.exchange_ok(&label, req).await.map(|_| ())
+    }
+
+    /// Returns `false` when the playlist was already gone.
+    pub async fn delete_playlist(&self, id: &str) -> Result<bool> {
+        check_id(id)?;
+        let label = format!("DELETE /api/playlist/{id}");
+        let req = self.request(self.nav.http.delete(self.url(&format!("/playlist/{id}"))));
+        match self.nav.exchange(&label, req).await? {
+            (404, _) => Ok(false),
+            (status, _) if (200..300).contains(&status) => Ok(true),
+            (status, body) => bail!("{label}: HTTP {status} {}", error_excerpt(&body)),
+        }
+    }
+}
+
+fn decode<T: DeserializeOwned>(label: &str, body: &str) -> Result<T> {
+    serde_json::from_str(body).map_err(|e| anyhow!("{label}: decode: {e}"))
+}
+
+/// Ids go into the request path, so anything beyond Navidrome's own id
+/// alphabet is refused rather than escaped.
+fn check_id(id: &str) -> Result<()> {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        bail!("invalid playlist id {id:?}");
+    }
+    Ok(())
 }
 
 /// Subsonic ids are a string on the wire for most endpoints but plain
@@ -312,7 +489,7 @@ fn error_excerpt(body: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -333,7 +510,7 @@ mod tests {
 
     type Call = (String, String);
 
-    fn serve_with<F>(
+    pub(crate) fn serve_with<F>(
         route: impl Fn(&str, &str) -> Option<(u16, String)> + 'static,
         body: F,
     ) -> Vec<Call>
@@ -376,14 +553,14 @@ mod tests {
         )
     }
 
-    fn block<T>(f: impl std::future::Future<Output = T>) -> T {
+    pub(crate) fn block<T>(f: impl std::future::Future<Output = T>) -> T {
         tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
             .block_on(f)
     }
 
-    fn nav() -> Navidrome {
+    pub(crate) fn nav() -> Navidrome {
         Navidrome::new("http://nav.test/", "admin", "s3cret", false).unwrap()
     }
 
@@ -394,6 +571,55 @@ mod tests {
             let (k, v) = kv.split_once('=')?;
             (k == name).then_some(v)
         })
+    }
+
+    #[test]
+    fn create_playlist_sends_a_json_content_type() {
+        let headers = Arc::new(Mutex::new(Vec::new()));
+        let log = headers.clone();
+        plugin_toolkit::capsink::with_cap_sink(
+            Box::new(move |_: &str, req: &str| {
+                let req: Value = serde_json::from_str(req).unwrap();
+                let body = if req["url"].as_str().unwrap().ends_with("/auth/login") {
+                    json!({"token": "jwt", "id": "u1"})
+                } else {
+                    log.lock().unwrap().push(req["headers"].clone());
+                    json!({"id": "new1"})
+                };
+                Ok(
+                    plugin_toolkit::serde_json::to_string(&plugin_toolkit::abi::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: body.to_string().into_bytes(),
+                    })
+                    .unwrap(),
+                )
+            }),
+            || {
+                let rules = crate::criteria::Criteria::all(vec![crate::criteria::Rule::tag_is(
+                    "mood", "happy",
+                )]);
+                let write = PlaylistWrite {
+                    name: "Happy",
+                    comment: None,
+                    public: false,
+                    rules: &rules,
+                };
+                let n = nav();
+                let id = block(async { n.login().await?.create_playlist(&write).await }).unwrap();
+                assert_eq!(id, "new1");
+            },
+        );
+        let headers = headers.lock().unwrap();
+        let content_types: Vec<&Value> = arr(&headers[0])
+            .iter()
+            .filter(|h| {
+                h[0].as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("content-type"))
+            })
+            .map(|h| &h[1])
+            .collect();
+        assert_eq!(content_types, [&json!("application/json")]);
     }
 
     #[test]
