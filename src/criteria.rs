@@ -153,7 +153,7 @@ impl<V: JsonSchema> JsonSchema for FieldIs<V> {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 #[serde(untagged)]
 pub enum RuleValue {
     Bool(bool),
@@ -174,7 +174,7 @@ pub struct PlaylistRef {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Rule {
     Is(FieldIs<RuleValue>),
@@ -222,7 +222,7 @@ impl Rule {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Group {
     All(Vec<Rule>),
@@ -230,7 +230,7 @@ pub enum Group {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SortOrder {
     Asc,
@@ -238,7 +238,7 @@ pub enum SortOrder {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Criteria {
     #[serde(flatten)]

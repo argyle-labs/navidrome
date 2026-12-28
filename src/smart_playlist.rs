@@ -9,7 +9,7 @@ use crate::api::{NativeSession, Navidrome, Playlist, PlaylistWrite};
 use crate::criteria::{Criteria, Field, FieldIs, Rule};
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 pub struct SmartPlaylistSpec {
     pub name: String,
     #[orca(description = "Omitted, an existing comment is kept.")]
@@ -51,7 +51,7 @@ pub fn parse_spec(s: &str) -> std::result::Result<SmartPlaylistSpec, String> {
 }
 
 #[orca_struct(args)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Preset {
     #[orca(
@@ -103,7 +103,7 @@ fn mood_playlists() -> Vec<SmartPlaylistSpec> {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PlaylistAction {
     Create,
@@ -112,7 +112,7 @@ pub enum PlaylistAction {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct PlannedPlaylist {
     pub name: String,
     pub action: PlaylistAction,
@@ -125,14 +125,14 @@ pub struct PlannedPlaylist {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct ApplyReport {
     pub dry_run: bool,
     pub playlists: Vec<PlannedPlaylist>,
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct DeleteReport {
     pub name: String,
     pub dry_run: bool,

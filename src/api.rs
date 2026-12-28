@@ -32,7 +32,7 @@ pub struct Navidrome {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 pub struct ServerInfo {
     #[orca(description = "Subsonic protocol version the server reports.")]
     pub version: String,
@@ -44,14 +44,14 @@ pub struct ServerInfo {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct MusicFolder {
     pub id: String,
     pub name: String,
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct ScanStatus {
     pub scanning: bool,
     #[orca(description = "Files processed so far in the current (or last) scan.")]
@@ -59,7 +59,7 @@ pub struct ScanStatus {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct NowPlayingEntry {
     pub id: String,
     pub title: String,
@@ -69,21 +69,21 @@ pub struct NowPlayingEntry {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct ArtistEntry {
     pub id: String,
     pub name: String,
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct AlbumEntry {
     pub id: String,
     pub name: String,
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct SongEntry {
     pub id: String,
     pub title: String,
@@ -91,7 +91,7 @@ pub struct SongEntry {
 
 #[orca_struct]
 #[orca(description = "`search3.view` results, grouped the way Subsonic returns them.")]
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(PartialEq, Eq, Default)]
 pub struct SearchResult {
     pub artists: Vec<ArtistEntry>,
     pub albums: Vec<AlbumEntry>,
