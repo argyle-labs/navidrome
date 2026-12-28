@@ -102,7 +102,7 @@ pub struct SearchResult {
 #[orca(
     description = "A playlist as Navidrome's native API (`/api/playlist`) returns it; `rules` is set only on smart playlists."
 )]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Playlist {
     pub id: String,

@@ -165,7 +165,7 @@ pub enum RuleValue {
 #[orca(
     description = "A playlist reference for `inPlaylist`/`notInPlaylist`, by id or `.nsp`/m3u path."
 )]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct PlaylistRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
