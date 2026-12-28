@@ -153,7 +153,7 @@ impl<V: JsonSchema> JsonSchema for FieldIs<V> {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 #[serde(untagged)]
 pub enum RuleValue {
     Bool(bool),
@@ -161,11 +161,10 @@ pub enum RuleValue {
     Text(String),
 }
 
-#[orca_struct]
+#[orca_struct(eq)]
 #[orca(
     description = "A playlist reference for `inPlaylist`/`notInPlaylist`, by id or `.nsp`/m3u path."
 )]
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaylistRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -174,7 +173,7 @@ pub struct PlaylistRef {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Rule {
     Is(FieldIs<RuleValue>),
@@ -222,15 +221,14 @@ impl Rule {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Group {
     All(Vec<Rule>),
     Any(Vec<Rule>),
 }
 
-#[orca_struct]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[orca_struct(eq, copy)]
 #[serde(rename_all = "lowercase")]
 pub enum SortOrder {
     Asc,
@@ -238,7 +236,7 @@ pub enum SortOrder {
 }
 
 #[orca_struct]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Criteria {
     #[serde(flatten)]
