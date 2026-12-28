@@ -9,7 +9,6 @@ use plugin_toolkit::plugin::Plugin;
 
 fn main() -> plugin_toolkit::anyhow::Result<()> {
     Plugin::named("navidrome")
-        .version(env!("CARGO_PKG_VERSION"))
         .service(NavidromeBackend::new("navidrome"))
         .media(NavidromeMedia::new())
         .serve()
