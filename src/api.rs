@@ -43,23 +43,20 @@ pub struct ServerInfo {
     pub open_subsonic: bool,
 }
 
-#[orca_struct]
-#[derive(PartialEq, Eq)]
+#[orca_struct(eq)]
 pub struct MusicFolder {
     pub id: String,
     pub name: String,
 }
 
-#[orca_struct]
-#[derive(PartialEq, Eq)]
+#[orca_struct(eq)]
 pub struct ScanStatus {
     pub scanning: bool,
     #[orca(description = "Files processed so far in the current (or last) scan.")]
     pub count: i64,
 }
 
-#[orca_struct]
-#[derive(PartialEq, Eq)]
+#[orca_struct(eq)]
 pub struct NowPlayingEntry {
     pub id: String,
     pub title: String,
@@ -68,30 +65,26 @@ pub struct NowPlayingEntry {
     pub minutes_ago: i64,
 }
 
-#[orca_struct]
-#[derive(PartialEq, Eq)]
+#[orca_struct(eq)]
 pub struct ArtistEntry {
     pub id: String,
     pub name: String,
 }
 
-#[orca_struct]
-#[derive(PartialEq, Eq)]
+#[orca_struct(eq)]
 pub struct AlbumEntry {
     pub id: String,
     pub name: String,
 }
 
-#[orca_struct]
-#[derive(PartialEq, Eq)]
+#[orca_struct(eq)]
 pub struct SongEntry {
     pub id: String,
     pub title: String,
 }
 
-#[orca_struct]
+#[orca_struct(eq, default)]
 #[orca(description = "`search3.view` results, grouped the way Subsonic returns them.")]
-#[derive(PartialEq, Eq, Default)]
 pub struct SearchResult {
     pub artists: Vec<ArtistEntry>,
     pub albums: Vec<AlbumEntry>,

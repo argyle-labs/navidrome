@@ -161,11 +161,10 @@ pub enum RuleValue {
     Text(String),
 }
 
-#[orca_struct]
+#[orca_struct(eq)]
 #[orca(
     description = "A playlist reference for `inPlaylist`/`notInPlaylist`, by id or `.nsp`/m3u path."
 )]
-#[derive(PartialEq, Eq)]
 pub struct PlaylistRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -229,8 +228,7 @@ pub enum Group {
     Any(Vec<Rule>),
 }
 
-#[orca_struct]
-#[derive(Copy, PartialEq, Eq)]
+#[orca_struct(eq, copy)]
 #[serde(rename_all = "lowercase")]
 pub enum SortOrder {
     Asc,

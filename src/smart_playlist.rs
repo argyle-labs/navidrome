@@ -50,8 +50,7 @@ pub fn parse_spec(s: &str) -> std::result::Result<SmartPlaylistSpec, String> {
     serde_json::from_str(s.trim()).map_err(|e| format!("playlist {s}: {e}"))
 }
 
-#[orca_struct(args)]
-#[derive(Copy, PartialEq, Eq)]
+#[orca_struct(args, eq, copy)]
 #[serde(rename_all = "lowercase")]
 pub enum Preset {
     #[orca(
@@ -102,8 +101,7 @@ fn mood_playlists() -> Vec<SmartPlaylistSpec> {
     ]
 }
 
-#[orca_struct]
-#[derive(Copy, PartialEq, Eq)]
+#[orca_struct(eq, copy)]
 #[serde(rename_all = "lowercase")]
 pub enum PlaylistAction {
     Create,
@@ -111,8 +109,7 @@ pub enum PlaylistAction {
     Unchanged,
 }
 
-#[orca_struct]
-#[derive(PartialEq, Eq)]
+#[orca_struct(eq)]
 pub struct PlannedPlaylist {
     pub name: String,
     pub action: PlaylistAction,
@@ -124,15 +121,13 @@ pub struct PlannedPlaylist {
     pub error: Option<String>,
 }
 
-#[orca_struct]
-#[derive(PartialEq, Eq)]
+#[orca_struct(eq)]
 pub struct ApplyReport {
     pub dry_run: bool,
     pub playlists: Vec<PlannedPlaylist>,
 }
 
-#[orca_struct]
-#[derive(PartialEq, Eq)]
+#[orca_struct(eq)]
 pub struct DeleteReport {
     pub name: String,
     pub dry_run: bool,
