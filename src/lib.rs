@@ -4,21 +4,10 @@
 //! (deploy/backup/restore/configure/status/connect/sync) drive navidrome.
 //! Modeled on the nfs StorageBackend. See orca/docs/PLUGIN-PROGRAM.md.
 //!
-//! Domain tool surface, over Navidrome's Subsonic API (`src/tools.rs` +
-//! `src/api.rs`):
-//!
-//! - `navidrome.server_info` — identity + protocol version from `ping.view`.
-//! - `navidrome.libraries` — configured music folders from
-//!   `getMusicFolders.view`.
-//! - `navidrome.library.scan` — trigger a rescan via `startScan.view`.
-//! - `navidrome.library.scan_status` — poll an in-progress scan via
-//!   `getScanStatus.view`.
-//! - `navidrome.now_playing` — who/what is currently streaming via
-//!   `getNowPlaying.view`.
-//!
 //! Also registers `NavidromeMedia` (`src/tools.rs`) as a `media` `served_by`
-//! backend for `Music`, so navidrome shows up through orca's generic
-//! cross-provider `media.*` tools alongside the bespoke tools above.
+//! backend for `Music` (list, search, scan). The plugin registers no tools of
+//! its own; the Subsonic client (`src/api.rs`) and smart-playlist engine
+//! (`src/smart_playlist.rs`) are library code behind those seams.
 
 use plugin_toolkit::service::{Runtime, ServiceBackend, ServiceCapability};
 

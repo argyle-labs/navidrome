@@ -82,9 +82,13 @@ orca service.backup navidrome      # location-agnostic backup (tar; PBS on Proxm
 orca service.configure navidrome   # apply config via the upstream API
 ```
 
+Library listing, search, and scans ride the generic `media` seam (navidrome is a
+`served_by` backend for music). Endpoints are typed configuration that orca
+reconciles; the plugin registers no operations of its own.
+
 ## Layout
 
-- `src/` — the plugin (pure Rust): the `ServiceBackend` descriptor + `configure` / `status`.
+- `src/` — the plugin (pure Rust): the `ServiceBackend` descriptor and the `MediaBackend` facet.
 - `docs/` — standalone operator notes.
 - [CAPABILITIES.md](CAPABILITIES.md) — the service-backend contract checklist.
 - `assets/` — plugin icon.

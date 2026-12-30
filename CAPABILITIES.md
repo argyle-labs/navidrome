@@ -8,6 +8,7 @@ generic `service.*` surface — no per-plugin tools. Runtimes: **docker,podman,l
 - [ ] `workload_spec(runtime)` — *what* to run; `deploy_target` renders it to a container / LXC / VM
 - [ ] `configure` — apply navidrome config via its upstream API
 - [ ] `status` — health + rich diagnostics returned in the typed `ServiceStatus.info`
+- [x] `MediaBackend` — `list` / `search` / `scan` for music (`served_by`)
 
 > Declarative descriptor is implemented and the plugin **registers + loads live**
 > in orca today (`service.list` shows it). `workload_spec`/`configure`/`status`
