@@ -1,282 +1,146 @@
-//! Smart playlists managed through Navidrome's native API. The music library
-//! is mounted read-only, so playlists are upserted over `/api/playlist`
-//! instead of written as `.nsp` files.
-
+use plugin_toolkit::media::{
+    Collection, CollectionDelete, CollectionKind, CollectionQuery, CollectionSet, MediaError,
+    MediaMutation,
+};
 use plugin_toolkit::prelude::*;
 use plugin_toolkit::serde_json;
 
-use crate::api::{NativeSession, Navidrome, Playlist, PlaylistWrite};
-use crate::criteria::{Criteria, Field, FieldIs, Rule};
+use crate::api::{Navidrome, Playlist, PlaylistWrite};
+use crate::criteria::Criteria;
+use crate::media::transport;
 
-#[orca_struct]
-#[derive(PartialEq)]
-pub struct SmartPlaylistSpec {
-    pub name: String,
-    #[orca(description = "Omitted, an existing comment is kept.")]
-    #[serde(default)]
-    pub comment: Option<String>,
-    #[serde(default)]
-    pub public: bool,
-    pub rules: Criteria,
-}
-
-impl SmartPlaylistSpec {
-    fn new(name: &str, rules: Criteria) -> Self {
-        Self {
-            name: name.to_string(),
-            comment: None,
-            public: false,
-            rules,
-        }
+pub async fn get(nav: &Navidrome, query: &CollectionQuery) -> Result<Vec<Collection>, MediaError> {
+    if query.kind.is_some_and(|k| k != CollectionKind::Playlist) {
+        return Ok(Vec::new());
     }
-
-    fn write(&self) -> PlaylistWrite<'_> {
-        PlaylistWrite {
-            name: &self.name,
-            comment: self.comment.as_deref(),
-            public: self.public,
-            rules: &self.rules,
-        }
-    }
-
-    fn matches(&self, current: &Playlist) -> bool {
-        current.rules.as_ref() == Some(&self.rules)
-            && current.public == self.public
-            && self.comment.as_ref().is_none_or(|c| *c == current.comment)
-    }
-}
-
-pub fn parse_spec(s: &str) -> std::result::Result<SmartPlaylistSpec, String> {
-    serde_json::from_str(s.trim()).map_err(|e| format!("playlist {s}: {e}"))
-}
-
-#[orca_struct(args, eq, copy)]
-#[serde(rename_all = "lowercase")]
-pub enum Preset {
-    #[orca(
-        description = "Playlists over the bucketed `mood` (happy/sad/relaxed/aggressive/party/acoustic/electronic), `energy` (low/mid/high), and `voice` (instrumental/vocal) tags."
-    )]
-    Moods,
-}
-
-impl Preset {
-    pub fn specs(self) -> Vec<SmartPlaylistSpec> {
-        match self {
-            Self::Moods => mood_playlists(),
-        }
-    }
-}
-
-fn mood_playlists() -> Vec<SmartPlaylistSpec> {
-    let mood = |value| Rule::tag_is("mood", value);
-    let high_energy = || Rule::tag_is("energy", "high");
-    vec![
-        SmartPlaylistSpec::new("Chill", Criteria::all(vec![mood("relaxed")])),
-        SmartPlaylistSpec::new("Happy", Criteria::all(vec![mood("happy")])),
-        SmartPlaylistSpec::new("Melancholy", Criteria::all(vec![mood("sad")])),
-        SmartPlaylistSpec::new(
-            "Workout",
-            Criteria::any(vec![mood("aggressive"), high_energy()]),
-        ),
-        SmartPlaylistSpec::new("Party", Criteria::all(vec![mood("party")])),
-        SmartPlaylistSpec::new(
-            "Acoustic Calm",
-            Criteria::all(vec![mood("acoustic"), mood("relaxed")]),
-        ),
-        SmartPlaylistSpec::new(
-            "Electronic Energy",
-            Criteria::all(vec![mood("electronic"), high_energy()]),
-        ),
-        SmartPlaylistSpec::new(
-            "Focus",
-            Criteria::all(vec![mood("relaxed"), Rule::tag_is("voice", "instrumental")]),
-        ),
-        SmartPlaylistSpec::new(
-            "Fresh & Fitting",
-            Criteria::all(vec![
-                Rule::InTheLast(FieldIs::new(Field::DateAdded, 30)),
-                Rule::IsPresent(FieldIs::new(Field::named("mood"), true)),
-            ]),
-        ),
-    ]
-}
-
-#[orca_struct(eq, copy)]
-#[serde(rename_all = "lowercase")]
-pub enum PlaylistAction {
-    Create,
-    Update,
-    Unchanged,
-}
-
-#[orca_struct(eq)]
-pub struct PlannedPlaylist {
-    pub name: String,
-    pub action: PlaylistAction,
-    #[orca(description = "Unset for a playlist a dry run would create, or one that failed to.")]
-    pub id: Option<String>,
-    #[orca(
-        description = "Set when this playlist could not be planned or written; the others in the batch are still applied."
-    )]
-    pub error: Option<String>,
-}
-
-#[orca_struct(eq)]
-pub struct ApplyReport {
-    pub dry_run: bool,
-    pub playlists: Vec<PlannedPlaylist>,
-}
-
-#[orca_struct(eq)]
-pub struct DeleteReport {
-    pub name: String,
-    pub dry_run: bool,
-    pub id: Option<String>,
-    pub deleted: bool,
-    pub already_gone: bool,
-}
-
-pub async fn list(nav: &Navidrome) -> Result<Vec<Playlist>> {
-    let session = nav.login().await?;
-    let playlists = session.playlists().await?;
-    Ok(playlists
+    let session = nav.login().await.map_err(transport)?;
+    let playlists = session.playlists().await.map_err(transport)?;
+    playlists
         .into_iter()
         .filter(|p| p.rules.is_some())
-        .collect())
+        .filter(|p| query.id.as_ref().is_none_or(|id| *id == p.id))
+        .map(|p| to_collection(&p))
+        .collect()
 }
 
-pub async fn apply(
-    nav: &Navidrome,
-    specs: &[SmartPlaylistSpec],
-    dry_run: bool,
-) -> Result<ApplyReport> {
-    if specs.is_empty() {
-        bail!("nothing to apply: pass a preset or at least one playlist");
-    }
-    if let Some(dup) = specs
-        .iter()
-        .enumerate()
-        .find(|(i, s)| specs[..*i].iter().any(|p| p.name == s.name))
-    {
-        bail!("playlist '{}' is listed more than once", dup.1.name);
-    }
-    for spec in specs {
-        spec.rules
-            .validate()
-            .with_context(|| format!("playlist '{}'", spec.name))?;
-    }
-    let session = nav.login().await?;
-    let existing = session.playlists().await?;
-    let mut planned = Vec::with_capacity(specs.len());
-    for spec in specs {
-        let entry = match plan_one(&existing, &session.user_id, spec) {
-            Ok((action, current)) => {
-                match apply_one(&session, spec, action, current, dry_run).await {
-                    Ok(id) => PlannedPlaylist {
-                        name: spec.name.clone(),
-                        action,
-                        id,
-                        error: None,
-                    },
-                    Err(e) => PlannedPlaylist {
-                        name: spec.name.clone(),
-                        action,
-                        id: current.map(|p| p.id.clone()),
-                        error: Some(format!("{e:#}")),
-                    },
-                }
-            }
-            Err(e) => PlannedPlaylist {
-                name: spec.name.clone(),
-                action: PlaylistAction::Unchanged,
-                id: None,
-                error: Some(format!("{e:#}")),
-            },
-        };
-        planned.push(entry);
-    }
-    Ok(ApplyReport {
-        dry_run,
-        playlists: planned,
+fn to_collection(p: &Playlist) -> Result<Collection, MediaError> {
+    Ok(Collection {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        kind: CollectionKind::Playlist,
+        items: Vec::new(),
+        rule: p
+            .rules
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| MediaError::Other(e.to_string()))?,
     })
 }
 
-fn plan_one<'a>(
-    existing: &'a [Playlist],
-    user_id: &str,
-    spec: &SmartPlaylistSpec,
-) -> Result<(PlaylistAction, Option<&'a Playlist>)> {
-    let current = owned_smart_playlist(existing, user_id, &spec.name)?;
-    let action = match current {
-        None => PlaylistAction::Create,
-        Some(p) if spec.matches(p) => PlaylistAction::Unchanged,
-        Some(p) if !p.path.is_empty() => bail!(
+fn invalid(msg: impl Into<String>) -> MediaError {
+    MediaError::Other(msg.into())
+}
+
+fn done(message: String) -> Result<MediaMutation, MediaError> {
+    Ok(MediaMutation {
+        ok: true,
+        message: Some(message),
+    })
+}
+
+pub async fn set(nav: &Navidrome, req: &CollectionSet) -> Result<MediaMutation, MediaError> {
+    let c = &req.collection;
+    if c.kind != CollectionKind::Playlist {
+        return Err(invalid("navidrome collections are playlists"));
+    }
+    let rule = c
+        .rule
+        .as_deref()
+        .ok_or_else(|| invalid("navidrome manages smart playlists only; set `rule`"))?;
+    let rules: Criteria =
+        serde_json::from_str(rule).map_err(|e| invalid(format!("rule: {e}")))?;
+    rules
+        .validate()
+        .map_err(|e| invalid(format!("playlist '{}': {e:#}", c.name)))?;
+    let session = nav.login().await.map_err(transport)?;
+    let existing = session.playlists().await.map_err(transport)?;
+    let current = if c.id.is_empty() {
+        owned(&existing, &session.user_id, |p| p.name == c.name)?
+    } else {
+        owned(&existing, &session.user_id, |p| p.id == c.id)?
+    };
+    if let Some(p) = current.filter(|p| !p.path.is_empty()) {
+        return Err(invalid(format!(
             "playlist '{}' is imported from {}; Navidrome's scanner would revert an API edit, so change that file instead",
-            spec.name,
-            p.path
-        ),
-        Some(_) => PlaylistAction::Update,
+            p.name, p.path
+        )));
+    }
+    let write = PlaylistWrite {
+        name: &c.name,
+        comment: None,
+        public: current.is_some_and(|p| p.public),
+        rules: &rules,
     };
-    Ok((action, current))
-}
-
-async fn apply_one(
-    session: &NativeSession<'_>,
-    spec: &SmartPlaylistSpec,
-    action: PlaylistAction,
-    current: Option<&Playlist>,
-    dry_run: bool,
-) -> Result<Option<String>> {
-    match (action, current) {
-        (PlaylistAction::Create, _) if !dry_run => {
-            Ok(Some(session.create_playlist(&spec.write()).await?))
+    match current {
+        Some(p) if p.name == c.name && p.rules.as_ref() == Some(&rules) => {
+            done(format!("playlist '{}' unchanged", c.name))
         }
-        (PlaylistAction::Update, Some(p)) if !dry_run => {
-            session.update_playlist(&p.id, &spec.write()).await?;
-            Ok(Some(p.id.clone()))
+        Some(p) if req.dry_run => done(format!("would update playlist '{}' ({})", c.name, p.id)),
+        None if req.dry_run => done(format!("would create playlist '{}'", c.name)),
+        Some(p) => {
+            session
+                .update_playlist(&p.id, &write)
+                .await
+                .map_err(transport)?;
+            done(format!("updated playlist '{}' ({})", c.name, p.id))
         }
-        _ => Ok(current.map(|p| p.id.clone())),
+        None => {
+            let id = session.create_playlist(&write).await.map_err(transport)?;
+            done(format!("created playlist '{}' ({id})", c.name))
+        }
     }
 }
 
-pub async fn delete(nav: &Navidrome, name: &str, dry_run: bool) -> Result<DeleteReport> {
-    let session = nav.login().await?;
-    let existing = session.playlists().await?;
-    let id = owned_smart_playlist(&existing, &session.user_id, name)?.map(|p| p.id.clone());
-    let mut report = DeleteReport {
-        name: name.to_string(),
-        dry_run,
-        id: id.clone(),
-        deleted: false,
-        already_gone: id.is_none(),
+pub async fn delete(nav: &Navidrome, req: &CollectionDelete) -> Result<MediaMutation, MediaError> {
+    let session = nav.login().await.map_err(transport)?;
+    let existing = session.playlists().await.map_err(transport)?;
+    let Some(p) = owned(&existing, &session.user_id, |p| p.id == req.id)? else {
+        return done(format!("playlist {} already gone", req.id));
     };
-    if let (Some(id), false) = (id, dry_run) {
-        report.deleted = session.delete_playlist(&id).await?;
-        report.already_gone = !report.deleted;
+    if req.dry_run {
+        return done(format!("would delete playlist '{}' ({})", p.name, p.id));
     }
-    Ok(report)
+    let deleted = session.delete_playlist(&p.id).await.map_err(transport)?;
+    done(if deleted {
+        format!("deleted playlist '{}' ({})", p.name, p.id)
+    } else {
+        format!("playlist {} already gone", p.id)
+    })
 }
 
-/// Upserts match by name among the logged-in user's playlists only; a plain
-/// playlist under that name is refused rather than turned into a smart one.
-fn owned_smart_playlist<'a>(
+fn owned<'a>(
     playlists: &'a [Playlist],
     user_id: &str,
-    name: &str,
-) -> Result<Option<&'a Playlist>> {
-    let mut named = playlists
-        .iter()
-        .filter(|p| p.owner_id == user_id && p.name == name);
-    let found = named.next();
-    if named.next().is_some() {
-        bail!("more than one playlist named '{name}'; rename or delete the extras in Navidrome");
-    }
-    match found {
-        Some(p) if p.rules.is_none() => {
-            bail!("playlist '{name}' exists but is not a smart playlist")
+    pick: impl Fn(&Playlist) -> bool,
+) -> Result<Option<&'a Playlist>, MediaError> {
+    let mut found = playlists.iter().filter(|p| p.owner_id == user_id && pick(p));
+    let first = found.next();
+    if let Some(p) = first {
+        if found.next().is_some() {
+            return Err(invalid(format!(
+                "more than one playlist named '{}'; rename or delete the extras in Navidrome",
+                p.name
+            )));
         }
-        found => Ok(found),
+        if p.rules.is_none() {
+            return Err(invalid(format!(
+                "playlist '{}' exists but is not a smart playlist",
+                p.name
+            )));
+        }
     }
+    Ok(first)
 }
 
 #[cfg(test)]
@@ -304,186 +168,127 @@ mod tests {
         }
     }
 
-    fn chill() -> SmartPlaylistSpec {
-        SmartPlaylistSpec::new(
-            "Chill",
-            Criteria::all(vec![Rule::tag_is("mood", "relaxed")]),
-        )
+    fn chill(id: &str, rule: &str, dry_run: bool) -> CollectionSet {
+        CollectionSet {
+            collection: Collection {
+                id: id.into(),
+                name: "Chill".into(),
+                kind: CollectionKind::Playlist,
+                items: Vec::new(),
+                rule: Some(rule.into()),
+            },
+            dry_run,
+        }
     }
 
-    #[test]
-    fn mood_preset_covers_every_requested_playlist() {
-        let names: Vec<String> = Preset::Moods.specs().into_iter().map(|s| s.name).collect();
-        assert_eq!(
-            names,
-            [
-                "Chill",
-                "Happy",
-                "Melancholy",
-                "Workout",
-                "Party",
-                "Acoustic Calm",
-                "Electronic Energy",
-                "Focus",
-                "Fresh & Fitting"
-            ]
-        );
-        let workout = &Preset::Moods.specs()[3];
-        assert_eq!(
-            serde_json::to_value(&workout.rules).unwrap(),
-            json!({"any": [{"is": {"mood": "aggressive"}}, {"is": {"energy": "high"}}]})
-        );
-    }
+    const RELAXED: &str = r#"{"all":[{"is":{"mood":"relaxed"}}]}"#;
 
-    #[test]
-    fn apply_creates_missing_updates_drifted_and_skips_matching() {
-        let existing = json!([
-            {"id": "pl1", "name": "Chill", "ownerId": "u1", "public": false,
-             "rules": {"all": [{"is": {"mood": "relaxed"}}]}},
-            {"id": "pl2", "name": "Happy", "ownerId": "u1", "public": false,
-             "rules": {"all": [{"is": {"mood": "sad"}}]}},
-            {"id": "pl3", "name": "Party", "ownerId": "someone-else", "public": true,
-             "rules": {"all": [{"is": {"mood": "party"}}]}}
-        ]);
-        let specs: Vec<_> = Preset::Moods
-            .specs()
-            .into_iter()
-            .filter(|s| ["Chill", "Happy", "Party"].contains(&s.name.as_str()))
-            .collect();
-        let mut report = None;
-        let calls = serve_with(playlists(existing), || {
-            report = Some(block(apply(&nav(), &specs, false)).unwrap());
-        });
-        let report = report.unwrap();
-        let actions: Vec<_> = report
-            .playlists
+    fn writes(calls: &[(String, String)]) -> Vec<(String, String)> {
+        calls
             .iter()
-            .map(|p| (p.name.as_str(), p.action, p.id.as_deref()))
-            .collect();
-        assert_eq!(
-            actions,
-            [
-                ("Chill", PlaylistAction::Unchanged, Some("pl1")),
-                ("Happy", PlaylistAction::Update, Some("pl2")),
-                ("Party", PlaylistAction::Create, Some("new1")),
-            ]
-        );
-        let writes: Vec<_> = calls.iter().filter(|(m, _)| m != "GET").collect();
-        assert_eq!(
-            writes,
-            [
-                &("POST".to_string(), "/auth/login".to_string()),
-                &("PUT".to_string(), "/api/playlist/pl2".to_string()),
-                &("POST".to_string(), "/api/playlist".to_string()),
-            ]
-        );
+            .filter(|(m, p)| m != "GET" && p != "/auth/login")
+            .cloned()
+            .collect()
     }
 
     #[test]
-    fn apply_dry_run_plans_without_writing() {
-        let mut report = None;
+    fn set_creates_a_missing_playlist() {
         let calls = serve_with(playlists(json!([])), || {
-            report = Some(block(apply(&nav(), &[chill()], true)).unwrap());
+            let m = block(set(&nav(), &chill("", RELAXED, false))).unwrap();
+            assert!(m.message.unwrap().contains("new1"));
         });
-        let report = report.unwrap();
-        assert!(report.dry_run);
-        assert_eq!(report.playlists[0].action, PlaylistAction::Create);
-        assert_eq!(report.playlists[0].id, None);
-        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(
+            writes(&calls),
+            [("POST".to_string(), "/api/playlist".to_string())]
+        );
     }
 
     #[test]
-    fn apply_refuses_to_convert_a_plain_playlist() {
-        let existing = json!([{"id": "pl1", "name": "Chill", "ownerId": "u1", "rules": null}]);
-        serve_with(playlists(existing), || {
-            let r = block(apply(&nav(), &[chill()], false)).unwrap();
-            let e = r.playlists[0].error.as_deref().unwrap_or_default();
-            assert!(e.contains("not a smart playlist"), "{e}");
-        });
-    }
-
-    #[test]
-    fn apply_reports_a_failed_write_and_still_applies_the_rest() {
-        let existing = json!([
-            {"id": "pl1", "name": "Chill", "ownerId": "u1",
-             "rules": {"all": [{"is": {"mood": "sad"}}]}}
-        ]);
-        let route = move |method: &str, path: &str| match (method, path) {
-            ("PUT", _) => Some((500, "boom".to_string())),
-            _ => playlists(existing.clone())(method, path),
-        };
-        let happy =
-            SmartPlaylistSpec::new("Happy", Criteria::all(vec![Rule::tag_is("mood", "happy")]));
-        serve_with(route, || {
-            let r = block(apply(&nav(), &[chill(), happy.clone()], false)).unwrap();
-            assert!(
-                r.playlists[0]
-                    .error
-                    .as_deref()
-                    .is_some_and(|e| e.contains("HTTP 500")),
-                "{r:?}"
-            );
-            assert_eq!(r.playlists[1].action, PlaylistAction::Create);
-            assert_eq!(r.playlists[1].id.as_deref(), Some("new1"));
-            assert_eq!(r.playlists[1].error, None);
-        });
-    }
-
-    #[test]
-    fn apply_refuses_to_edit_a_file_imported_playlist() {
+    fn set_updates_drift_and_leaves_a_match_alone() {
         let existing = json!([{"id": "pl1", "name": "Chill", "ownerId": "u1",
-            "path": "/music/Chill.nsp", "rules": {"all": [{"is": {"mood": "sad"}}]}}]);
+            "rules": {"all": [{"is": {"mood": "sad"}}]}}]);
         let calls = serve_with(playlists(existing), || {
-            let r = block(apply(&nav(), &[chill()], false)).unwrap();
-            let e = r.playlists[0].error.as_deref().unwrap_or_default();
-            assert!(e.contains("Chill.nsp"), "{e}");
+            block(set(&nav(), &chill("", RELAXED, false))).unwrap();
         });
-        assert!(!calls.iter().any(|(m, _)| m == "PUT"), "{calls:?}");
+        assert_eq!(
+            writes(&calls),
+            [("PUT".to_string(), "/api/playlist/pl1".to_string())]
+        );
+        let same = json!([{"id": "pl1", "name": "Chill", "ownerId": "u1",
+            "rules": {"all": [{"is": {"mood": "relaxed"}}]}}]);
+        let calls = serve_with(playlists(same), || {
+            let m = block(set(&nav(), &chill("pl1", RELAXED, false))).unwrap();
+            assert!(m.message.unwrap().contains("unchanged"));
+        });
+        assert!(writes(&calls).is_empty(), "{calls:?}");
     }
 
     #[test]
-    fn apply_rejects_duplicate_names() {
-        let e = block(apply(&nav(), &[chill(), chill()], true))
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("more than once"), "{e}");
+    fn set_dry_run_never_writes() {
+        let calls = serve_with(playlists(json!([])), || {
+            let m = block(set(&nav(), &chill("", RELAXED, true))).unwrap();
+            assert!(m.message.unwrap().starts_with("would create"));
+        });
+        assert!(writes(&calls).is_empty(), "{calls:?}");
     }
 
     #[test]
-    fn delete_removes_an_owned_smart_playlist_and_dry_run_does_not() {
+    fn set_refuses_plain_and_imported_playlists() {
+        let plain = json!([{"id": "pl1", "name": "Chill", "ownerId": "u1", "rules": null}]);
+        serve_with(playlists(plain), || {
+            let e = block(set(&nav(), &chill("", RELAXED, false))).unwrap_err();
+            assert!(e.to_string().contains("not a smart playlist"), "{e}");
+        });
+        let imported = json!([{"id": "pl1", "name": "Chill", "ownerId": "u1",
+            "path": "/music/Chill.nsp", "rules": {"all": [{"is": {"mood": "sad"}}]}}]);
+        let calls = serve_with(playlists(imported), || {
+            let e = block(set(&nav(), &chill("", RELAXED, false))).unwrap_err();
+            assert!(e.to_string().contains("Chill.nsp"), "{e}");
+        });
+        assert!(writes(&calls).is_empty(), "{calls:?}");
+    }
+
+    #[test]
+    fn set_rejects_an_invalid_rule_before_calling_out() {
+        let calls = serve_with(playlists(json!([])), || {
+            let e = block(set(&nav(), &chill("", "{", false))).unwrap_err();
+            assert!(e.to_string().contains("rule"), "{e}");
+        });
+        assert!(calls.is_empty(), "{calls:?}");
+    }
+
+    #[test]
+    fn delete_removes_by_id_and_dry_run_does_not() {
         let existing = json!([{"id": "pl1", "name": "Chill", "ownerId": "u1",
             "rules": {"all": [{"is": {"mood": "relaxed"}}]}}]);
+        let req = |dry_run| CollectionDelete {
+            id: "pl1".into(),
+            dry_run,
+        };
         let calls = serve_with(playlists(existing.clone()), || {
-            let r = block(delete(&nav(), "Chill", true)).unwrap();
-            assert!(r.dry_run && !r.deleted && !r.already_gone);
+            block(delete(&nav(), &req(true))).unwrap();
         });
-        assert!(!calls.iter().any(|(m, _)| m == "DELETE"), "{calls:?}");
+        assert!(writes(&calls).is_empty(), "{calls:?}");
         let calls = serve_with(playlists(existing), || {
-            let r = block(delete(&nav(), "Chill", false)).unwrap();
-            assert!(r.deleted && r.id.as_deref() == Some("pl1"));
+            block(delete(&nav(), &req(false))).unwrap();
         });
-        assert!(calls.contains(&("DELETE".into(), "/api/playlist/pl1".into())));
+        assert_eq!(
+            writes(&calls),
+            [("DELETE".to_string(), "/api/playlist/pl1".to_string())]
+        );
     }
 
     #[test]
-    fn delete_of_a_missing_playlist_is_a_no_op() {
-        serve_with(playlists(json!([])), || {
-            let r = block(delete(&nav(), "Chill", false)).unwrap();
-            assert!(r.already_gone && !r.deleted);
-        });
-    }
-
-    #[test]
-    fn list_returns_only_smart_playlists() {
+    fn get_lists_only_smart_playlists_as_rules() {
         let existing = json!([
             {"id": "pl1", "name": "Chill", "ownerId": "u1",
              "rules": {"all": [{"is": {"mood": "relaxed"}}]}},
             {"id": "pl2", "name": "Mixtape", "ownerId": "u1", "rules": null}
         ]);
         serve_with(playlists(existing), || {
-            let got = block(list(&nav())).unwrap();
+            let got = block(get(&nav(), &CollectionQuery::default())).unwrap();
             assert_eq!(got.len(), 1);
-            assert_eq!(got[0].name, "Chill");
+            assert_eq!(got[0].rule.as_deref(), Some(RELAXED));
         });
     }
 }

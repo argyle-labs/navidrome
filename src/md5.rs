@@ -1,7 +1,3 @@
-//! Minimal MD5 (RFC 1321), used only to build Subsonic's `token` auth param
-//! (`t = md5(password + salt)`). Not a dependency-worthy primitive on its
-//! own and `plugin-toolkit` has no MD5 seam, so it's hand-rolled here rather
-//! than pulling in an `md5` crate for one call site.
 
 const S: [u32; 64] = [
     7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
@@ -20,7 +16,6 @@ const K: [u32; 64] = [
     0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
 ];
 
-/// MD5-hashes `input`, returned as a lowercase hex string.
 pub fn hex(input: &str) -> String {
     let mut a0: u32 = 0x67452301;
     let mut b0: u32 = 0xefcdab89;

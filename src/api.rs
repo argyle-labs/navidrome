@@ -1,13 +1,3 @@
-//! Navidrome's Subsonic REST API (`/rest/*.view`), authenticated with
-//! Subsonic's legacy token scheme (`u`/`t`/`s`: `t = md5(password + salt)`,
-//! a fresh random `s` per request) and `f=json` for a JSON (not XML) body.
-//! The plaintext password never goes on the wire for Subsonic calls.
-//!
-//! Smart playlists live only on Navidrome's native API (`/api/*`), reached
-//! with a JWT from `POST /auth/login` (the one request that carries the
-//! password) sent as `x-nd-authorization: Bearer <token>`.
-//!
-//! Requests ride orca's `http.request` capability (`delegated-http`).
 
 use crate::criteria::Criteria;
 use crate::md5;
@@ -19,8 +9,6 @@ use plugin_toolkit::reqwest::{Client as HttpClient, RequestBuilder};
 use plugin_toolkit::serde::de::DeserializeOwned;
 use plugin_toolkit::serde_json::{self, Value};
 
-/// Subsonic protocol version this client speaks. Navidrome accepts older
-/// clients too, but pinning one keeps responses predictable.
 const API_VERSION: &str = "1.16.1";
 const CLIENT_NAME: &str = "orca-navidrome";
 
@@ -31,32 +19,20 @@ pub struct Navidrome {
     http: HttpClient,
 }
 
-#[orca_struct]
-#[derive(PartialEq)]
-pub struct ServerInfo {
-    #[orca(description = "Subsonic protocol version the server reports.")]
-    pub version: String,
-    #[orca(description = "Server implementation, e.g. \"navidrome\".")]
-    pub server_type: String,
-    #[orca(description = "Navidrome's own version string.")]
-    pub server_version: String,
-    pub open_subsonic: bool,
-}
-
-#[orca_struct(eq)]
+#[orca::object(eq)]
 pub struct MusicFolder {
     pub id: String,
     pub name: String,
 }
 
-#[orca_struct(eq)]
+#[orca::object(eq)]
 pub struct ScanStatus {
     pub scanning: bool,
     #[orca(description = "Files processed so far in the current (or last) scan.")]
     pub count: i64,
 }
 
-#[orca_struct(eq)]
+#[orca::object(eq)]
 pub struct NowPlayingEntry {
     pub id: String,
     pub title: String,
@@ -65,60 +41,52 @@ pub struct NowPlayingEntry {
     pub minutes_ago: i64,
 }
 
-#[orca_struct(eq)]
+#[orca::object(eq)]
 pub struct ArtistEntry {
     pub id: String,
     pub name: String,
 }
 
-#[orca_struct(eq)]
+#[orca::object(eq)]
 pub struct AlbumEntry {
     pub id: String,
     pub name: String,
 }
 
-#[orca_struct(eq)]
+#[orca::object(eq)]
 pub struct SongEntry {
     pub id: String,
     pub title: String,
 }
 
-#[orca_struct(eq, default)]
-#[orca(description = "`search3.view` results, grouped the way Subsonic returns them.")]
+#[orca::object(eq, default)]
 pub struct SearchResult {
     pub artists: Vec<ArtistEntry>,
     pub albums: Vec<AlbumEntry>,
     pub songs: Vec<SongEntry>,
 }
 
-#[orca_struct]
-#[orca(
-    description = "A playlist as Navidrome's native API (`/api/playlist`) returns it; `rules` is set only on smart playlists."
-)]
-#[derive(PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[orca::object(partial_eq)]
 pub struct Playlist {
     pub id: String,
     pub name: String,
-    #[serde(default)]
+    #[orca(default)]
     pub comment: String,
-    #[serde(default)]
+    #[orca(default)]
     pub public: bool,
-    #[serde(default)]
+    #[orca(default)]
     pub owner_id: String,
-    #[serde(default)]
+    #[orca(default)]
     pub owner_name: String,
-    #[serde(default)]
+    #[orca(default)]
     pub song_count: i64,
     #[orca(description = "Set when the playlist was imported from a file in the library.")]
-    #[serde(default)]
+    #[orca(default)]
     pub path: String,
-    #[serde(default)]
+    #[orca(default)]
     pub rules: Option<Criteria>,
 }
 
-/// The fields Navidrome lets a client set on a playlist. A field left out of
-/// a `PUT` is untouched.
 #[derive(Debug, Clone, Serialize)]
 #[serde(crate = "plugin_toolkit::serde")]
 pub struct PlaylistWrite<'a> {
@@ -149,8 +117,6 @@ struct Created {
     id: String,
 }
 
-/// A JWT session on Navidrome's native API (`/api/*`), which the Subsonic
-/// token scheme does not reach.
 pub struct NativeSession<'a> {
     nav: &'a Navidrome,
     authorization: HeaderValue,
@@ -176,9 +142,6 @@ impl Navidrome {
         format!("{}/rest/{endpoint}", self.base_url)
     }
 
-    /// Builds auth params per Subsonic's legacy token scheme: a fresh random
-    /// `s`(alt) each call, and `t` = `md5(password + salt)` in place of a
-    /// plaintext password.
     fn base_params(&self) -> Vec<(&'static str, String)> {
         let salt = plugin_toolkit::mint_uuidv7();
         let token = md5::hex(&format!("{}{salt}", self.password));
@@ -192,8 +155,6 @@ impl Navidrome {
         ]
     }
 
-    /// `GET` a `.view` endpoint, unwrap the `subsonic-response` envelope, and
-    /// return its body on `status: "ok"`.
     async fn call(&self, endpoint: &str, extra: &[(&str, String)]) -> Result<Value> {
         let mut params = self.base_params();
         params.extend(extra.iter().cloned());
@@ -226,16 +187,6 @@ impl Navidrome {
         }
     }
 
-    pub async fn server_info(&self) -> Result<ServerInfo> {
-        let v = self.call("ping.view", &[]).await?;
-        Ok(ServerInfo {
-            version: str_of(&v["version"]),
-            server_type: str_of(&v["type"]),
-            server_version: str_of(&v["serverVersion"]),
-            open_subsonic: v["openSubsonic"].as_bool().unwrap_or(false),
-        })
-    }
-
     pub async fn music_folders(&self) -> Result<Vec<MusicFolder>> {
         let v = self.call("getMusicFolders.view", &[]).await?;
         arr(&v["musicFolders"]["musicFolder"])
@@ -244,8 +195,6 @@ impl Navidrome {
             .collect()
     }
 
-    /// Queue a library scan. `full_scan` reprocesses every file instead of
-    /// only changed ones.
     pub async fn start_scan(&self, full_scan: bool) -> Result<ScanStatus> {
         let extra = [("fullScan", full_scan.to_string())];
         let v = self.call("startScan.view", &extra).await?;
@@ -265,9 +214,6 @@ impl Navidrome {
             .collect())
     }
 
-    /// Every artist in the library (`getArtists.view`). Unlike album/song
-    /// listings, Subsonic returns the whole artist tree in one call — there is
-    /// no `size`/`offset` paging parameter for this endpoint.
     pub async fn artists(&self) -> Result<Vec<ArtistEntry>> {
         let v = self.call("getArtists.view", &[]).await?;
         let mut out = Vec::new();
@@ -282,7 +228,6 @@ impl Navidrome {
         Ok(out)
     }
 
-    /// Free-text search across artists/albums/songs (`search3.view`).
     pub async fn search(&self, query: &str) -> Result<SearchResult> {
         let extra = [("query", query.to_string())];
         let v = self.call("search3.view", &extra).await?;
@@ -318,7 +263,6 @@ impl Navidrome {
         })
     }
 
-    /// `POST /auth/login`: trades the endpoint's username/password for a JWT.
     pub async fn login(&self) -> Result<NativeSession<'_>> {
         let credentials = Credentials {
             username: &self.username,
@@ -374,7 +318,6 @@ impl NativeSession<'_> {
         decode(label, &self.nav.exchange_ok(label, req).await?)
     }
 
-    /// Returns the new playlist's id.
     pub async fn create_playlist(&self, playlist: &PlaylistWrite<'_>) -> Result<String> {
         let label = "POST /api/playlist";
         let req = self.request(self.nav.http.post(self.url("/playlist")).json(playlist));
@@ -394,7 +337,6 @@ impl NativeSession<'_> {
         self.nav.exchange_ok(&label, req).await.map(|_| ())
     }
 
-    /// Returns `false` when the playlist was already gone.
     pub async fn delete_playlist(&self, id: &str) -> Result<bool> {
         check_id(id)?;
         let label = format!("DELETE /api/playlist/{id}");
@@ -411,8 +353,6 @@ fn decode<T: DeserializeOwned>(label: &str, body: &str) -> Result<T> {
     serde_json::from_str(body).map_err(|e| anyhow!("{label}: decode: {e}"))
 }
 
-/// Ids go into the request path, so anything beyond Navidrome's own id
-/// alphabet is refused rather than escaped.
 fn check_id(id: &str) -> Result<()> {
     if id.is_empty()
         || !id
@@ -424,9 +364,6 @@ fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Subsonic ids are a string on the wire for most endpoints but plain
-/// integers for music folders — accept either, but a response with neither
-/// shape is a decode error, not an empty id.
 fn id_of(v: &Value) -> Result<String> {
     match v {
         Value::Number(n) => Ok(n.to_string()),
@@ -557,7 +494,6 @@ pub(crate) mod tests {
         Navidrome::new("http://nav.test/", "admin", "s3cret", false).unwrap()
     }
 
-    /// Pulls a query param's value out of a captured wire path.
     fn param<'a>(path: &'a str, name: &str) -> Option<&'a str> {
         let query = path.split('?').nth(1)?;
         query.split('&').find_map(|kv| {
@@ -616,46 +552,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn server_info_parses_ping_response() {
-        let calls = serve(
-            "/rest/ping.view",
-            json!({"subsonic-response": {
-                "status": "ok", "version": "1.16.1", "type": "navidrome",
-                "serverVersion": "0.52.0", "openSubsonic": true
-            }}),
-            || {
-                let info = block(nav().server_info()).unwrap();
-                assert_eq!(info.server_type, "navidrome");
-                assert_eq!(info.server_version, "0.52.0");
-                assert!(info.open_subsonic);
-            },
-        );
-        assert_eq!(calls.len(), 1);
-        assert!(calls[0].1.contains("u=admin"), "{calls:?}");
-        assert!(!calls[0].1.contains("p=s3cret"), "{calls:?}");
-        assert!(!calls[0].1.contains("s3cret"), "{calls:?}");
-        assert!(calls[0].1.contains("f=json"), "{calls:?}");
-
-        let salt = param(&calls[0].1, "s").expect("s present");
-        let token = param(&calls[0].1, "t").expect("t present");
-        assert_eq!(token, md5::hex(&format!("s3cret{salt}")));
-    }
-
-    #[test]
     fn consecutive_calls_use_different_salts() {
         let calls = serve(
-            "/rest/ping.view",
-            json!({"subsonic-response": {
-                "status": "ok", "version": "1.16.1", "type": "navidrome",
-                "serverVersion": "0.52.0", "openSubsonic": true
-            }}),
+            "/rest/getScanStatus.view",
+            json!({"subsonic-response": {"status": "ok", "version": "1.16.1", "scanStatus": {"scanning": false, "count": 0}}}),
             || {
                 let n = nav();
-                block(n.server_info()).unwrap();
-                block(n.server_info()).unwrap();
+                block(n.scan_status()).unwrap();
+                block(n.scan_status()).unwrap();
             },
         );
         assert_eq!(calls.len(), 2);
+        assert!(calls[0].1.contains("u=admin"), "{calls:?}");
+        assert!(!calls[0].1.contains("s3cret"), "{calls:?}");
+        let token = param(&calls[0].1, "t").expect("t present");
+        let salt = param(&calls[0].1, "s").expect("s present");
+        assert_eq!(token, md5::hex(&format!("s3cret{salt}")));
         let salt_a = param(&calls[0].1, "s").expect("s present");
         let salt_b = param(&calls[1].1, "s").expect("s present");
         assert_ne!(salt_a, salt_b, "{calls:?}");
@@ -884,12 +796,12 @@ pub(crate) mod tests {
     #[test]
     fn subsonic_failure_status_surfaces_the_message() {
         serve(
-            "/rest/ping.view",
+            "/rest/getScanStatus.view",
             json!({"subsonic-response": {"status": "failed", "version": "1.16.1",
                 "error": {"code": 40, "message": "Wrong username or password"}
             }}),
             || {
-                let e = block(nav().server_info()).unwrap_err().to_string();
+                let e = block(nav().scan_status()).unwrap_err().to_string();
                 assert!(e.contains("Wrong username or password"), "{e}");
             },
         );
@@ -900,7 +812,7 @@ pub(crate) mod tests {
         serve_with(
             |_, _| None,
             || {
-                let e = block(nav().server_info()).unwrap_err().to_string();
+                let e = block(nav().scan_status()).unwrap_err().to_string();
                 assert!(e.contains("HTTP 404"), "{e}");
             },
         );
@@ -919,7 +831,7 @@ pub(crate) mod tests {
                 ))
             },
             || {
-                let e = block(nav().server_info()).unwrap_err().to_string();
+                let e = block(nav().scan_status()).unwrap_err().to_string();
                 assert!(e.len() < 400, "{}", e.len());
                 assert!(!e.contains("supersecretvalue123"), "{e}");
             },

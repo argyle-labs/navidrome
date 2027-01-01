@@ -1,7 +1,3 @@
-//! Navidrome's smart-playlist criteria DSL (`model/criteria`), the same JSON
-//! a `.nsp` file holds and the native API carries as a playlist's `rules`:
-//! one top-level `all`/`any` group of operator objects such as
-//! `{"is": {"mood": "happy"}}`, plus `sort`, `order`, and `limit`.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -15,8 +11,6 @@ use plugin_toolkit::serde::de::Error as _;
 use plugin_toolkit::serde::ser::SerializeMap;
 use plugin_toolkit::serde::{Deserializer, Serializer};
 
-/// A criteria field: one of Navidrome's built-in song columns, or any tag
-/// mapped in Navidrome's `mappings.yaml` / `Tags` config (e.g. `mood`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Field {
     Title,
@@ -41,8 +35,6 @@ impl Field {
             .unwrap_or_else(|_| Self::Other(name.to_string()))
     }
 
-    /// Navidrome coerces values on its boolean fields to `true`/`false`, so
-    /// anything else would read back changed.
     fn is_boolean(&self) -> bool {
         matches!(
             self.as_str(),
@@ -101,7 +93,6 @@ impl FromStr for Field {
     }
 }
 
-/// One `field: value` pair, written on the wire as a single-key object.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldIs<V> {
     pub field: Field,
@@ -152,29 +143,23 @@ impl<V: JsonSchema> JsonSchema for FieldIs<V> {
     }
 }
 
-#[orca_struct]
-#[derive(PartialEq)]
-#[serde(untagged)]
+#[orca::object(partial_eq)]
+#[orca(untagged)]
 pub enum RuleValue {
     Bool(bool),
     Number(f64),
     Text(String),
 }
 
-#[orca_struct(eq)]
-#[orca(
-    description = "A playlist reference for `inPlaylist`/`notInPlaylist`, by id or `.nsp`/m3u path."
-)]
+#[orca::object(eq)]
 pub struct PlaylistRef {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[orca(optional)]
     pub id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[orca(optional)]
     pub path: Option<String>,
 }
 
-#[orca_struct]
-#[derive(PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[orca::object(partial_eq)]
 pub enum Rule {
     Is(FieldIs<RuleValue>),
     IsNot(FieldIs<RuleValue>),
@@ -220,41 +205,36 @@ impl Rule {
     }
 }
 
-#[orca_struct]
-#[derive(PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[orca::object(partial_eq)]
 pub enum Group {
     All(Vec<Rule>),
     Any(Vec<Rule>),
 }
 
-#[orca_struct(eq, copy)]
-#[serde(rename_all = "lowercase")]
+#[orca::object(eq, copy, rename_all = "lowercase")]
 pub enum SortOrder {
     Asc,
     Desc,
 }
 
-#[orca_struct]
-#[derive(PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[orca::object(partial_eq)]
 pub struct Criteria {
-    #[serde(flatten)]
+    #[orca(flatten)]
     pub group: Group,
     #[orca(description = "Field name(s), comma-separated, `-` prefix to reverse; or `random`.")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[orca(optional)]
     pub sort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[orca(optional)]
     pub order: Option<SortOrder>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[orca(optional)]
     pub limit: Option<NonZeroU32>,
     #[orca(description = "Percent of matching songs, 1–100; ignored when `limit` is set.")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[orca(optional)]
     pub limit_percent: Option<NonZeroU32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[orca(optional)]
     pub offset: Option<u32>,
     #[orca(description = "How long Navidrome caches the evaluated tracks, e.g. `1h`.")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[orca(optional)]
     pub refresh_delay: Option<String>,
 }
 
@@ -279,8 +259,6 @@ impl Criteria {
         }
     }
 
-    /// Rejects values Navidrome would clamp or coerce, so the stored rules
-    /// read back equal to these.
     pub fn validate(&self) -> Result<()> {
         if self.limit_percent.is_some_and(|p| p.get() > 100) {
             bail!("limitPercent must be between 1 and 100");
